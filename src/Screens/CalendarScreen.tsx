@@ -84,6 +84,18 @@ import {
 import { collectArtists } from "../utils/artists";
 import { useFollowedArtists } from "../context/FollowedArtists";
 import { SportsGame } from "../api/sports-games";
+import { SportsFilterBar } from "../Components/SportsFilterBar";
+import {
+  DEFAULT_SPORTS_FILTER,
+  EMPTY_SPORTS_FACETS,
+  SportsFacets,
+  SportsFilter,
+  isSportsRelated,
+  matchesSportsFilter,
+  sportsFacetsForGame,
+  sportsFacetsFromText,
+} from "../utils/eventFacets";
+import { TeamSlug } from "../utils/localTeams";
 import { Connection } from "../utils/connections";
 import { useConnectionBookmarks } from "../hooks/useConnectionBookmarks";
 import { BookmarkSource } from "../api/bookmarks";
@@ -134,7 +146,6 @@ const CalendarScreen = ({ navigation, route }) => {
   const [contact] = useContact();
   const [flyers] = useFlyers();
 
-  const [filteredEvents, setFilteredEvents] = React.useState<DAEvent[]>([]);
   const [selectedEvent, setSelectedEvent] = React.useState<DAEvent | null>(
     null
   );
@@ -160,10 +171,10 @@ const CalendarScreen = ({ navigation, route }) => {
   const [weather] = useWeather();
   const [time, setTime] = React.useState<string>("");
 
-  const [filter, setFilter] = React.useState<string>("all");
   const [tasteProfile, setTasteProfile] = React.useState<TasteProfile | null>(null);
   const [forYou, setForYou] = React.useState(false);
-  const [selectedInterest, setSelectedInterest] = React.useState<Interest | null>(null);
+  const [selectedInterests, setSelectedInterests] = React.useState<Interest[]>([]);
+  const [sportsFilter, setSportsFilter] = React.useState<SportsFilter>(DEFAULT_SPORTS_FILTER);
 
   useFocusEffect(React.useCallback(() => {
     let cancelled = false;
@@ -178,7 +189,8 @@ const CalendarScreen = ({ navigation, route }) => {
   React.useEffect(() => {
     if (!route?.params?.showForYou) return;
     setForYou(true);
-    setSelectedInterest(null);
+    setSelectedInterests([]);
+    setSportsFilter(DEFAULT_SPORTS_FILTER);
     navigation.setParams({ showForYou: false });
   }, [navigation, route?.params?.showForYou]);
 
@@ -190,13 +202,21 @@ const CalendarScreen = ({ navigation, route }) => {
 
   const showAllEvents = React.useCallback(() => {
     setForYou(false);
-    setSelectedInterest(null);
+    setSelectedInterests([]);
+    setSportsFilter(DEFAULT_SPORTS_FILTER);
   }, []);
 
-  const selectInterest = React.useCallback((interest: Interest) => {
+  const toggleInterest = React.useCallback((interest: Interest) => {
     setForYou(false);
-    setSelectedInterest(interest);
+    setSelectedInterests((current) =>
+      current.includes(interest) ? current.filter((value) => value !== interest) : [...current, interest],
+    );
   }, []);
+
+  const sportsSelected = selectedInterests.includes("sports");
+  React.useEffect(() => {
+    if (!sportsSelected) setSportsFilter(DEFAULT_SPORTS_FILTER);
+  }, [sportsSelected]);
 
   const showForYou = React.useCallback(() => {
     if (!tasteProfile) {
@@ -204,7 +224,8 @@ const CalendarScreen = ({ navigation, route }) => {
       return;
     }
     setForYou(true);
-    setSelectedInterest(null);
+    setSelectedInterests([]);
+    setSportsFilter(DEFAULT_SPORTS_FILTER);
   }, [navigation, tasteProfile]);
 
   const openTasteSetup = React.useCallback(() => {
@@ -392,49 +413,6 @@ const CalendarScreen = ({ navigation, route }) => {
     }
   }, [navigation]);
 
-  React.useEffect(() => {
-    setFilteredEvents(
-      events.filter((event: DAEvent) => {
-        if (filter === "featured" && event.featured) {
-          return true;
-        }
-        if (filter === "all") {
-          return true;
-        }
-        if (filter === "art" && event.categories?.includes("Art")) {
-          return true;
-        }
-        if (filter === "tech" && event.categories?.includes("Tech")) {
-          return true;
-        }
-        if (filter === "sports" && event.categories?.includes("Sports")) {
-          return true;
-        }
-        if (
-          filter === "music" &&
-          (event.categories?.includes("Music") ||
-            event.categories?.includes("TheDetroitILove"))
-        ) {
-          return true;
-        }
-        if (filter === "fitness" && event.categories?.includes("Fitness")) {
-          return true;
-        }
-        if (
-          filter === "networking" &&
-          (event.title.match("Networking") ||
-            event.categories?.includes("Networking"))
-        ) {
-          return true;
-        }
-        return false;
-        // return moment(event.end_date).subtract(1, "week").isAfter()
-        //   ? false
-        //   : true;
-      })
-    );
-  }, [events, filter]);
-
   // Memoize event grouping to avoid recalculation
   const eventsGroup = React.useMemo(() => {
     const groups: { [key: string]: { data: any[]; title: string; subtitle: string; sortDate: number; dateKey: string } } = {};
@@ -584,26 +562,34 @@ const CalendarScreen = ({ navigation, route }) => {
     const followedKeys = new Set(followedArtists.map((artist) => artist.key));
     let tasteInterests: Interest[] = [];
     let forYouMatch = true;
-    const allow = (names: { key: string }[], taste: Parameters<typeof matchesTaste>[1]) => {
-      tasteInterests = taste.interests;
-      forYouMatch = matchesTaste(tasteProfile, taste);
+    let sportsFacets: SportsFacets = EMPTY_SPORTS_FACETS;
+    const allow = (
+      names: { key: string }[],
+      taste: Parameters<typeof matchesTaste>[1],
+      sports: SportsFacets = EMPTY_SPORTS_FACETS,
+    ) => {
+      sportsFacets = sports;
+      const interests: Interest[] =
+        isSportsRelated(sports) && !taste.interests.includes("sports") ? [...taste.interests, "sports"] : taste.interests;
+      tasteInterests = interests;
+      forYouMatch = matchesTaste(tasteProfile, { ...taste, interests });
       if (followingOnly) return names.some((artist) => followedKeys.has(artist.key));
       return true;
     };
 
     // Process existing events
-    filteredEvents.forEach((event: DAEvent) => {
+    events.forEach((event: DAEvent) => {
       if (!allow([], {
         interests: mergeInterests(interestsFromDaCategories(event.categories), `${event.title} ${event.excerpt}`),
         city: event.venue?.city,
         start: event.start_date,
-      })) return;
+      }, sportsFacetsFromText(`${event.title} ${event.excerpt}`))) return;
       const start = moment(event.start_date);
       const end = moment(event.end_date);
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "da", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "da", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -632,13 +618,13 @@ const CalendarScreen = ({ navigation, route }) => {
         city: event.city || event.cityState,
         start: event.startAt,
         isFree: event.isFree,
-      })) return;
+      }, sportsFacetsFromText(event.name))) return;
       const start = moment(event.startAt);
       const end = moment(event.endAt);
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "luma", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "luma", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -655,7 +641,7 @@ const CalendarScreen = ({ navigation, route }) => {
       if (!allow(names, {
         interests: mergeInterests(["music", "nightlife"], event.title),
         start: event.startTime,
-      })) return;
+      }, sportsFacetsFromText(event.title))) return;
       const start = moment(event.startTime);
       const end = moment(event.endTime);
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
@@ -667,6 +653,7 @@ const CalendarScreen = ({ navigation, route }) => {
           isFeatured: featuredIds.has(event.id),
           tasteInterests,
           forYouMatch,
+          sportsFacets,
         });
       }
     });
@@ -677,14 +664,14 @@ const CalendarScreen = ({ navigation, route }) => {
         interests: mergeInterests(["tech"], event.title),
         city: event.venue?.city,
         start: event.dateTime,
-      })) return;
+      }, sportsFacetsFromText(event.title))) return;
       const start = moment(event.dateTime);
       // Since we don't have an end time, assume event lasts 2 hours
       const end = moment(event.dateTime).add(2, 'hours');
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "meetup", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "meetup", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -694,14 +681,14 @@ const CalendarScreen = ({ navigation, route }) => {
         interests: ["sports"],
         city: game.venueCity,
         start: game.startTime,
-      })) return;
+      }, sportsFacetsForGame(game))) return;
       const start = moment(game.startTime);
       // Assume games last 3 hours
       const end = moment(game.startTime).add(3, 'hours');
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...game, eventType: "sports", tasteInterests, forYouMatch });
+        group.data.push({ ...game, eventType: "sports", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -713,13 +700,13 @@ const CalendarScreen = ({ navigation, route }) => {
         city: event.location,
         start: event.startDatetime,
         price: event.metadata?.price,
-      })) return;
+      }, sportsFacetsFromText(event.name))) return;
       const start = moment(event.startDatetime);
       const end = event.endDatetime ? moment(event.endDatetime) : moment(event.startDatetime).add(4, 'hours');
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "instagram", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "instagram", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -730,13 +717,13 @@ const CalendarScreen = ({ navigation, route }) => {
         interests: interestsFromText(`${event.name} ${event.eventType} ${(event.tags || []).join(" ")} ${event.location}`),
         city: event.location,
         start: event.startTime,
-      })) return;
+      }, sportsFacetsFromText(`${event.name} ${(event.tags || []).join(" ")}`))) return;
       const start = moment(event.startTime);
       const end = moment(event.endTime);
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "renaissance", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "renaissance", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -750,13 +737,13 @@ const CalendarScreen = ({ navigation, route }) => {
         city: event.city,
         start: event.startTime,
         price: event.price,
-      })) return;
+      }, sportsFacetsFromText(`${event.name} ${event.summary || ""}`))) return;
       const start = moment(event.startTime);
       const end = event.endTime ? moment(event.endTime) : moment(event.startTime).add(2, "hours");
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "culture", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "culture", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -773,7 +760,7 @@ const CalendarScreen = ({ navigation, route }) => {
       if (end.isAfter() && moment(start).add(24, "hour").isAfter()) {
         const dateKey = start.format("YYYY-MM-DD");
         const group = getOrCreateGroup(dateKey, start.valueOf());
-        group.data.push({ ...event, eventType: "concert", tasteInterests, forYouMatch });
+        group.data.push({ ...event, eventType: "concert", tasteInterests, forYouMatch, sportsFacets });
       }
     });
 
@@ -804,20 +791,44 @@ const CalendarScreen = ({ navigation, route }) => {
     groupsArray.sort((a: any, b: any) => a.sortDate - b.sortDate);
     
     return groupsArray;
-  }, [tenantId, ethDenverEvents, denverEvents, filteredEvents, lumaEvents, raEvents, meetupEvents, sportsGames, instagramEvents, renaissanceEvents, concertEvents, cultureEvents, isFeatured, tasteProfile, followedArtists, followingOnly]);
+  }, [tenantId, ethDenverEvents, denverEvents, events, lumaEvents, raEvents, meetupEvents, sportsGames, instagramEvents, renaissanceEvents, concertEvents, cultureEvents, isFeatured, tasteProfile, followedArtists, followingOnly]);
 
   const visibleEventsGroup = React.useMemo(() => {
-    if (!forYou && !selectedInterest) return eventsGroup;
+    if (!forYou && !selectedInterests.length) return eventsGroup;
     const groups = [];
     for (const group of eventsGroup) {
       const data = group.data.filter((event) => {
         if (forYou) return event.forYouMatch !== false;
-        return event.tasteInterests?.includes(selectedInterest);
+        const interests: Interest[] = event.tasteInterests || [];
+        if (!interests.some((interest) => selectedInterests.includes(interest))) return false;
+        // Sports sub-filters narrow only the sports events; other selected categories pass through.
+        if (sportsSelected && interests.includes("sports")) {
+          const otherMatch = interests.some((interest) => interest !== "sports" && selectedInterests.includes(interest));
+          if (!otherMatch && !matchesSportsFilter(event.sportsFacets, sportsFilter)) return false;
+        }
+        return true;
       });
       if (data.length) groups.push({ ...group, data });
     }
     return groups;
-  }, [eventsGroup, forYou, selectedInterest]);
+  }, [eventsGroup, forYou, selectedInterests, sportsSelected, sportsFilter]);
+
+  const sportsCounts = React.useMemo(() => {
+    const byTeam: Partial<Record<TeamSlug, number>> = {};
+    let all = 0;
+    if (!sportsSelected) return { all, byTeam };
+    const anyTeam: SportsFilter = { team: null, homeOnly: sportsFilter.homeOnly };
+    for (const group of eventsGroup) {
+      for (const event of group.data) {
+        if (!event.tasteInterests?.includes("sports")) continue;
+        const facets: SportsFacets | undefined = event.sportsFacets;
+        if (!matchesSportsFilter(facets, anyTeam)) continue;
+        all += 1;
+        for (const team of facets?.teams || []) byTeam[team] = (byTeam[team] ?? 0) + 1;
+      }
+    }
+    return { all, byTeam };
+  }, [eventsGroup, sportsSelected, sportsFilter.homeOnly]);
 
   const dayForecast = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -1378,16 +1389,19 @@ const CalendarScreen = ({ navigation, route }) => {
         {calendarPreface}
         <TasteFilterBar
           forYou={forYou}
-          selected={selectedInterest}
+          selected={selectedInterests}
           onForYou={showForYou}
           onEditFilters={openTasteSetup}
           onAll={showAllEvents}
-          onSelect={selectInterest}
+          onToggle={toggleInterest}
         />
+        {sportsSelected && !forYou && (
+          <SportsFilterBar filter={sportsFilter} counts={sportsCounts} onChange={setSportsFilter} />
+        )}
         {calendarFooter}
       </View>
     );
-  }, [calendarPreface, calendarFooter, forYou, selectedInterest, showForYou, openTasteSetup, showAllEvents, selectInterest]);
+  }, [calendarPreface, calendarFooter, forYou, selectedInterests, showForYou, openTasteSetup, showAllEvents, toggleInterest, sportsSelected, sportsFilter, sportsCounts]);
 
   const handleCloseWebModal = React.useCallback(() => {
     // Close modal immediately with batched state update

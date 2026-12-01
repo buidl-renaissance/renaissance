@@ -6,11 +6,11 @@ import { Interest, INTEREST_LABELS, INTERESTS } from "../utils/tasteProfile";
 
 interface TasteFilterBarProps {
   forYou: boolean;
-  selected: Interest | null;
+  selected: Interest[];
   onForYou: () => void;
   onEditFilters: () => void;
   onAll: () => void;
-  onSelect: (interest: Interest) => void;
+  onToggle: (interest: Interest) => void;
 }
 
 export const TasteFilterBar = ({
@@ -19,9 +19,9 @@ export const TasteFilterBar = ({
   onForYou,
   onEditFilters,
   onAll,
-  onSelect,
+  onToggle,
 }: TasteFilterBarProps) => {
-  const allOn = !forYou && selected === null;
+  const allOn = !forYou && selected.length === 0;
 
   return (
     <View style={styles.wrap}>
@@ -52,10 +52,16 @@ export const TasteFilterBar = ({
           <Text style={[styles.chipLabel, allOn && styles.labelOn]}>All</Text>
         </TouchableOpacity>
         {INTERESTS.map((interest) => {
-          const on = !forYou && selected === interest;
+          const on = !forYou && selected.includes(interest);
           const label = interest === "tech" ? "Tech" : interest === "food" ? "Food" : INTEREST_LABELS[interest];
           return (
-            <TouchableOpacity key={interest} style={[styles.chip, on && styles.chipOn]} onPress={() => onSelect(interest)}>
+            <TouchableOpacity
+              key={interest}
+              style={[styles.chip, on && styles.chipOn]}
+              onPress={() => onToggle(interest)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+            >
               <Text style={[styles.chipLabel, on && styles.labelOn]}>{label}</Text>
             </TouchableOpacity>
           );
