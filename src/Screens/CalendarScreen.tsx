@@ -1109,15 +1109,18 @@ const CalendarScreen = ({ navigation, route }) => {
     });
   }, []);
 
-  const handleScrollToIndexFailed = React.useCallback((info: { index: number; averageItemLength: number }) => {
+  // Rows vary in height and headers/footers drag the average down, so jumping to
+  // averageItemLength * index lands short of far days. Step to the end of the measured
+  // rows instead so each retry renders and measures the next stretch until the day is reachable.
+  const handleScrollToIndexFailed = React.useCallback((info: { index: number; highestMeasuredFrameIndex: number; averageItemLength: number }) => {
     const sectionIndex = pendingSectionIndex.current;
-    if (sectionIndex == null || !sectionListRef.current || scrollAttempts.current >= 4) return;
+    if (sectionIndex == null || !sectionListRef.current || scrollAttempts.current >= 60) return;
     scrollAttempts.current += 1;
     const responder = (sectionListRef.current as SectionList & {
       getScrollResponder?: () => { scrollTo: (options: { y: number; animated: boolean }) => void } | null;
     }).getScrollResponder?.();
-    responder?.scrollTo({ y: Math.max(0, info.averageItemLength * info.index), animated: false });
-    setTimeout(() => scrollToSection(sectionIndex), 80);
+    responder?.scrollTo({ y: Math.max(0, info.averageItemLength * info.highestMeasuredFrameIndex), animated: false });
+    setTimeout(() => scrollToSection(sectionIndex), 50);
   }, [scrollToSection]);
 
   // Handle scrolling to a specific day's events
